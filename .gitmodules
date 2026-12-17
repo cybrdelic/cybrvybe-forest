@@ -1,0 +1,3 @@
+[submodule "deps/cybrvybe-engine"]
+	path = deps/cybrvybe-engine
+	url = https://github.com/cybrdelic/cybrvybe-engine.git
