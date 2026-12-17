@@ -224,7 +224,7 @@ void shutdown() {
 }
 
 bool setSeason(Scene& scene, int seasonIdx) {
-    if (scene.activeShowcase() != ShowcaseSceneId::SimulatureForest) return false;
+    if (scene.activeShowcase() != kWorldSceneId) return false;
     g_seasonIdx = ((seasonIdx % 3) + 3) % 3;
 
     auto& mats = scene.materials();
@@ -280,7 +280,7 @@ bool setSeason(Scene& scene, int seasonIdx) {
 }
 
 bool setMyceliumXRay(Scene& scene, bool enable) {
-    if (scene.activeShowcase() != ShowcaseSceneId::SimulatureForest) return false;
+    if (scene.activeShowcase() != kWorldSceneId) return false;
     g_myceliumXRay = enable;
 
     auto& mats = scene.materials();
@@ -388,7 +388,7 @@ bool setMyceliumXRay(Scene& scene, bool enable) {
 }
 
 bool update(Scene& scene, const glm::vec3& eyePos, const glm::vec3& eyeFwd, f32 dt, f32 totalTime, bool audioAllowed) {
-    if (scene.activeShowcase() != ShowcaseSceneId::SimulatureForest) {
+    if (scene.activeShowcase() != kWorldSceneId) {
         g_forestAudio.setListener(0.0f, 0.0f, 0.0f, 0.0f, -1.0f, 0.0f, false);
         return false;
     }

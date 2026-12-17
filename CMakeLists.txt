@@ -24,9 +24,7 @@ if(NOT CYBR_MOTION_DIR AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../cybr-motion/CM
     set(CYBR_MOTION_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../cybr-motion" CACHE PATH "Path to cybr-motion library")
 endif()
 
-# Embed cybrvybe-engine strictly world-free (zero Isla Vista or built-in world modules compiled into aether_core!)
-set(AETHER_WITH_ISLA_VISTA OFF CACHE BOOL "" FORCE)
-set(AETHER_WITH_YOSEMITE_FOREST OFF CACHE BOOL "" FORCE)
+# Embed standalone world-agnostic cybrvybe-engine (library-only mode)
 set(AETHER_BUILD_APPS OFF CACHE BOOL "" FORCE)
 add_subdirectory("${CYBRVYBE_ENGINE_DIR}" "${CMAKE_BINARY_DIR}/_deps/cybrvybe-engine-build")
 

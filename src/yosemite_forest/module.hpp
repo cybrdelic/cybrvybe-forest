@@ -4,6 +4,9 @@
 
 namespace aether::simulature_forest {
 
+inline constexpr ShowcaseSceneId kWorldSceneId =
+    static_cast<ShowcaseSceneId>(static_cast<u32>(ShowcaseSceneId::WorldPluginBase) + 1u);
+
 void load(Scene& scene);
 void shutdown();
 

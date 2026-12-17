@@ -5,7 +5,7 @@ Thin world repository for the **Simulature Yosemite Valley Forest** real-time pa
 ## Architecture
 - `builder/` — Modular 6-file Python scene assembler calling `simulature.matter`, `simulature.flora`, `simulature.terrain`, and `simulature.ecology` to produce hardware-instanced glTF 2.0 (`yosemite_forest.glb`) + sidecars (zero Isla Vista or hardcoded user-path dependencies).
 - `assets.manifest.json` + `scripts/sync_assets.py` — Zero-copy directory junction sync from **`D:\cybr-assets`** (`CYBR_ASSETS_DIR` override; Google Drive backup friendly) into local gitignored `assets/`.
-- `src/yosemite_forest/` + `src/main.cpp` + `CMakeLists.txt` — Thin `YosemiteForestWorldModule : IWorldModule` C++ module (wildlife, seasons, Mycelium X-Ray HUD, creek spatial audio) linking world-free `aether_core` (`AETHER_WITH_ISLA_VISTA=OFF`) and standalone `cybr-motion`.
+- `src/yosemite_forest/` + `src/main.cpp` + `CMakeLists.txt` — Thin `YosemiteForestWorldModule : IWorldModule` C++ module (wildlife, seasons, Mycelium X-Ray HUD, creek spatial audio) linking standalone world-agnostic `aether_core` (`deps/cybrvybe-engine`) and `cybr-motion`.
 
 ## Quick Start
 

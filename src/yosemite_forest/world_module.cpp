@@ -36,7 +36,7 @@ public:
         m_profile.dryRefitBudget = 256u;
     }
 
-    ShowcaseSceneId id() const override { return ShowcaseSceneId::SimulatureForest; }
+    ShowcaseSceneId id() const override { return kWorldSceneId; }
     const WorldProfile& profile() const override { return m_profile; }
 
     std::vector<std::string_view> cliAliases() const override {
