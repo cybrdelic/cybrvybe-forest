@@ -32,6 +32,7 @@ def sweep_3species_trees_and_roots(
     grid_pine_limb: SpatialMeshGrid,
     grid_cedar_trunk: SpatialMeshGrid,
     grid_oak_trunk: SpatialMeshGrid,
+    grid_alder_trunk: SpatialMeshGrid,
     grid_dead: SpatialMeshGrid,
     grid_surface_roots: SpatialMeshGrid,
     mb_sub_roots: MeshBuilder,
@@ -257,8 +258,10 @@ def sweep_3species_trees_and_roots(
             grid_dead.get(bx_c, by_c).add_chunk(P, N, U, I, C)
         elif sp == SP_CEDAR:
             grid_cedar_trunk.get(bx_c, by_c).add_chunk(P, N, U, I, C)
-        elif sp in (SP_OAK, SP_ALDER):
+        elif sp == SP_OAK:
             grid_oak_trunk.get(bx_c, by_c).add_chunk(P, N, U, I, C)
+        elif sp == SP_ALDER:
+            grid_alder_trunk.get(bx_c, by_c).add_chunk(P, N, U, I, C)
         elif order == 0:
             grid_pine_trunk.get(bx_c, by_c).add_chunk(P, N, U, I, C)
         else:
@@ -376,6 +379,7 @@ def build_3species_canopies(
     build_botanical_bough_prototypes(
         mb_pine_boughs, mb_cedar_boughs, mb_oak_boughs, mb_alder_boughs,
         sim_to_yup, compute_smooth_normals,
+        crown_density=1.25,
     )
 
     # Keep 100% of ALL shoots within 45m of camp/creek (ZERO bare foreground branches!) + 18k far hillside shoots (~53k total!)

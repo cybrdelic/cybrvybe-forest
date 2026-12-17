@@ -34,6 +34,8 @@ from glb_writer import write_glb
 from mesh_builder import EcoFieldSampler, MeshBuilder, SpatialMeshGrid
 from terrain_water_camp import build_terrain_stream_bridge_and_peaks
 from textures import (
+    build_sierra_climate_fields,
+    ensure_simulature_bark_suite,
     ensure_simulature_surfaces,
     make_bark_textures,
     make_deadwood_texture,
@@ -46,7 +48,7 @@ from textures import (
 def build_scene(
     *,
     eco_npz: Path,
-    bark_dir: Path,
+    bark_suite_dir: Path,
     foliage_cache: Path,
     surface_cache: Path,
     simulature_out: Path,
@@ -55,7 +57,7 @@ def build_scene(
     t0 = time.perf_counter()
     data = np.load(eco_npz)
     print(
-        f"[Yosemite Forest Scene] Loaded {int(data['n_total_trees'][0])} 4-species trees, "
+        f"[Yosemite Forest Scene v26] Loaded {int(data['n_total_trees'][0])} 4-species trees, "
         f"{len(data['myc_p0']):,} 3D mycelium cords, {len(data['mushrooms'])} mushrooms from {eco_npz.name}"
     )
 
@@ -63,11 +65,20 @@ def build_scene(
     eco = EcoFieldSampler(data)
 
     ensure_simulature_surfaces(surface_cache, simulature_out)
-    bark_alb, bark_nrm, bark_mr, cedar_alb, cedar_nrm, oak_alb, oak_nrm, bark_hgt = make_bark_textures(bark_dir)
-    fl_alb, fl_nrm = make_forest_floor_textures(surface_cache)
-    gran_alb, gran_nrm = make_granite_textures(surface_cache)
-    dead_alb = make_deadwood_texture(bark_dir)
-    wood_alb, wood_nrm, wood_mr = make_timber_textures(surface_cache, bark_dir)
+    ensure_simulature_bark_suite(bark_suite_dir, res=2048)
+    sierra_climate = build_sierra_climate_fields(size=256)
+
+    barks = make_bark_textures(bark_suite_dir)
+    bark_alb, bark_nrm, bark_mr = barks["ponderosa"]
+    cedar_alb, cedar_nrm, cedar_mr = barks["cedar"]
+    oak_alb, oak_nrm, oak_mr = barks["oak"]
+    alder_alb, alder_nrm, alder_mr = barks["alder"]
+    bark_hgt = barks["ponderosa_disp"]
+
+    fl_alb, fl_nrm = make_forest_floor_textures(surface_cache, sierra_climate)
+    gran_alb, gran_nrm = make_granite_textures(surface_cache, sierra_climate)
+    dead_alb = make_deadwood_texture(bark_suite_dir, sierra_climate)
+    wood_alb, wood_nrm, wood_mr = make_timber_textures(surface_cache, bark_suite_dir)
     fol_atlases = make_botanical_foliage_atlases(cache_dir=foliage_cache)
     cedar_f_alb, cedar_f_nrm = fol_atlases["cedar"]
     oak_f_alb, oak_f_nrm = fol_atlases["oak"]
@@ -84,6 +95,8 @@ def build_scene(
         cedar_f_alb, cedar_f_nrm,            # 15, 16
         oak_f_alb, oak_f_nrm,                # 17, 18
         alder_f_alb, alder_f_nrm,            # 19, 20
+        cedar_mr, oak_mr,                    # 21, 22
+        alder_alb, alder_nrm, alder_mr,      # 23, 24, 25
     ]
 
     materials = [
@@ -91,7 +104,7 @@ def build_scene(
         {"name": "PonderosaLimbBark", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "baseColorFactor": [0.76, 0.70, 0.64, 1.0], "metallicRoughnessTexture": {"index": 2}, "metallicFactor": 0.0, "roughnessFactor": 1.0}, "normalTexture": {"index": 1, "scale": 1.20}},
         {"name": "SierraDeadwood", "pbrMetallicRoughness": {"baseColorTexture": {"index": 7}, "metallicRoughnessTexture": {"index": 2}, "metallicFactor": 0.0, "roughnessFactor": 1.0}, "normalTexture": {"index": 1, "scale": 1.25}},
         {"name": "PonderosaNeedles", "pbrMetallicRoughness": {"baseColorFactor": [1.0, 1.0, 1.0, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.52}, "doubleSided": True},
-        {"name": "IncenseCedarBark", "pbrMetallicRoughness": {"baseColorTexture": {"index": 11}, "metallicRoughnessTexture": {"index": 2}, "metallicFactor": 0.0, "roughnessFactor": 1.0}, "normalTexture": {"index": 12, "scale": 1.35}},
+        {"name": "IncenseCedarBark", "pbrMetallicRoughness": {"baseColorTexture": {"index": 11}, "metallicRoughnessTexture": {"index": 21}, "metallicFactor": 0.0, "roughnessFactor": 1.0}, "normalTexture": {"index": 12, "scale": 1.35}},
         {"name": "YosemiteForestFloor", "pbrMetallicRoughness": {"baseColorTexture": {"index": 3}, "metallicFactor": 0.0, "roughnessFactor": 0.94}, "normalTexture": {"index": 4, "scale": 1.25}},
         {"name": "SierraGranite", "pbrMetallicRoughness": {"baseColorTexture": {"index": 5}, "metallicFactor": 0.0, "roughnessFactor": 0.88}, "normalTexture": {"index": 6, "scale": 1.40}},
         {"name": "SierraMeadowGrass", "pbrMetallicRoughness": {"baseColorFactor": [1.0, 1.0, 1.0, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.68}, "doubleSided": True},
@@ -100,7 +113,7 @@ def build_scene(
         {"name": "SierraManzanita", "pbrMetallicRoughness": {"baseColorFactor": [1.0, 1.0, 1.0, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.64}, "doubleSided": True},
         {"name": "FallenPineDuff", "pbrMetallicRoughness": {"baseColorFactor": [1.0, 1.0, 1.0, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.90}, "doubleSided": True},
         {"name": "YosemiteCedarTimber", "pbrMetallicRoughness": {"baseColorTexture": {"index": 8}, "metallicRoughnessTexture": {"index": 10}, "metallicFactor": 0.0, "roughnessFactor": 1.0}, "normalTexture": {"index": 9, "scale": 1.15}},
-        {"name": "BlackOakBark", "pbrMetallicRoughness": {"baseColorTexture": {"index": 13}, "metallicRoughnessTexture": {"index": 2}, "metallicFactor": 0.0, "roughnessFactor": 1.0}, "normalTexture": {"index": 14, "scale": 1.35}},
+        {"name": "BlackOakBark", "pbrMetallicRoughness": {"baseColorTexture": {"index": 13}, "metallicRoughnessTexture": {"index": 22}, "metallicFactor": 0.0, "roughnessFactor": 1.0}, "normalTexture": {"index": 14, "scale": 1.35}},
         {"name": "IncenseCedarFoliage", "pbrMetallicRoughness": {"baseColorTexture": {"index": 15}, "baseColorFactor": [1.0, 1.0, 1.0, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.52}, "normalTexture": {"index": 16, "scale": 1.10}, "alphaMode": "MASK", "alphaCutoff": 0.36, "doubleSided": True},
         {"name": "BlackOakFoliage", "pbrMetallicRoughness": {"baseColorTexture": {"index": 17}, "baseColorFactor": [1.0, 1.0, 1.0, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.52}, "normalTexture": {"index": 18, "scale": 1.10}, "alphaMode": "MASK", "alphaCutoff": 0.42, "doubleSided": True},
         {"name": "RiparianSedge", "pbrMetallicRoughness": {"baseColorFactor": [1.0, 1.0, 1.0, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.58}, "doubleSided": True},
@@ -118,6 +131,7 @@ def build_scene(
         {"name": "SubsurfaceWaterTable", "pbrMetallicRoughness": {"baseColorFactor": [0.10, 0.52, 0.88, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.12}, "emissiveFactor": [0.06, 0.36, 0.80]},
         {"name": "SierraWildlife", "pbrMetallicRoughness": {"baseColorFactor": [1.0, 1.0, 1.0, 1.0], "metallicFactor": 0.05, "roughnessFactor": 0.52}, "doubleSided": True},
         {"name": "PonderosaPineCones", "pbrMetallicRoughness": {"baseColorFactor": [1.0, 1.0, 1.0, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.86}},
+        {"name": "WhiteAlderBark", "pbrMetallicRoughness": {"baseColorTexture": {"index": 23}, "metallicRoughnessTexture": {"index": 25}, "metallicFactor": 0.0, "roughnessFactor": 1.0}, "normalTexture": {"index": 24, "scale": 1.25}},
     ]
 
     mb_floor = MeshBuilder("SierraValleyFloor", 5)
@@ -138,6 +152,7 @@ def build_scene(
     grid_pine_limb = SpatialMeshGrid("PonderosaLimbs", 1, cell_m=42.0)
     grid_cedar_trunk = SpatialMeshGrid("IncenseCedarTrunks", 4, cell_m=42.0)
     grid_oak_trunk = SpatialMeshGrid("BlackOakTrunks", 13, cell_m=42.0)
+    grid_alder_trunk = SpatialMeshGrid("WhiteAlderTrunks", 31, cell_m=42.0)
     grid_dead = SpatialMeshGrid("SierraSnagsAndStubs", 2, cell_m=42.0)
     grid_surface_roots = SpatialMeshGrid("SurfaceRootButtresses", 0, cell_m=32.0)
     grid_rocks = SpatialMeshGrid("SierraBoulders", 6, cell_m=40.0)
@@ -175,7 +190,7 @@ def build_scene(
     )
     sweep_3species_trees_and_roots(
         data, terrain, eco, bark_hgt,
-        grid_pine_trunk, grid_pine_limb, grid_cedar_trunk, grid_oak_trunk, grid_dead, grid_surface_roots,
+        grid_pine_trunk, grid_pine_limb, grid_cedar_trunk, grid_oak_trunk, grid_alder_trunk, grid_dead, grid_surface_roots,
         mb_sub_roots, mb_myc_ecto, mb_myc_sapro,
     )
     canopy_nodes = build_3species_canopies(data, mb_pine_boughs, mb_cedar_boughs, mb_oak_boughs, mb_alder_boughs)
@@ -192,7 +207,7 @@ def build_scene(
         mb_sub_roots, mb_myc_ecto, mb_myc_sapro,
     ]
     for g in (
-        grid_pine_trunk, grid_pine_limb, grid_cedar_trunk, grid_oak_trunk, grid_dead, grid_surface_roots,
+        grid_pine_trunk, grid_pine_limb, grid_cedar_trunk, grid_oak_trunk, grid_alder_trunk, grid_dead, grid_surface_roots,
         grid_rocks, grid_cobbles, grid_camp_micro, grid_pinecones,
         grid_grass, grid_duff, grid_fern, grid_shrub, grid_riparian, grid_moss, grid_wildflower, grid_mushroom, grid_twig,
     ):
@@ -216,16 +231,21 @@ def main() -> None:
     p = argparse.ArgumentParser(description="Build decoupled Yosemite Valley Forest GLB from Simulature physics assets")
     p.add_argument("--simulature-out", type=Path, default=default_sim_out)
     p.add_argument("--eco-npz", type=Path, default=None)
-    p.add_argument("--bark-dir", type=Path, default=None)
+    p.add_argument("--bark-suite-dir", type=Path, default=None)
     p.add_argument("--foliage-cache", type=Path, default=None)
     p.add_argument("--surface-cache", type=Path, default=None)
     p.add_argument("--out-glb", type=Path, default=default_glb)
     args = p.parse_args()
 
     sim_out = args.simulature_out.resolve()
+    default_bark_suite = (
+        assets_root / manifest["bark_suite_rel"]
+        if assets_root.is_dir()
+        else (sim_out / "bark_v26")
+    )
     build_scene(
         eco_npz=args.eco_npz or (sim_out / manifest["eco_npz_rel"]),
-        bark_dir=args.bark_dir or (sim_out / manifest["bark_dir_rel"]),
+        bark_suite_dir=args.bark_suite_dir or default_bark_suite,
         foliage_cache=args.foliage_cache or (sim_out / manifest["foliage_cache_rel"]),
         surface_cache=args.surface_cache or (sim_out / manifest["surface_cache_rel"]),
         simulature_out=sim_out,

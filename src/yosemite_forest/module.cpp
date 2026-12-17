@@ -660,7 +660,7 @@ void load(Scene& scene) {
             entry.gpu.metallic = 0.0f;
             entry.gpu.roughness = 0.58f;
             setDetailTag(entry.gpu, 0u);
-        } else if (name == "PonderosaJigsawBark" || name == "IncenseCedarBark" || name == "BlackOakBark") {
+        } else if (name == "PonderosaJigsawBark" || name == "IncenseCedarBark" || name == "BlackOakBark" || name == "WhiteAlderBark") {
             entry.gpu.metallic = 0.0f;
             entry.gpu.roughness = 0.92f;
             entry.gpu.normalStrength = 1.35f;

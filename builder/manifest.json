@@ -3,7 +3,7 @@
   "title": "Simulature Yosemite Valley Forest",
   "simulature_out": "../../simulature/out",
   "eco_npz_rel": "simulature_v10_micro/tree_gate4/yosemite_ecosystem_v18.npz",
-  "bark_dir_rel": "simulature_v10_micro/bark_gate3",
+  "bark_suite_rel": "worlds/yosemite-forest/bark_v26",
   "foliage_cache_rel": "simulature_v10_micro/foliage_cache_v3",
   "surface_cache_rel": "surface_cache_2k",
   "default_assets_root": "D:/cybr-assets",

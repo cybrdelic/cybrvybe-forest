@@ -1,9 +1,12 @@
-"""Pure-Physics PBR Texture Assembly for Yosemite Forest.
+"""Pure-Physics PBR Texture Assembly for Yosemite Forest (v26 — Simulature v0.3.0).
 
 Zero external photogrammetry bark scans and zero dependencies on other scenes (Isla Vista):
-  - Bark: Simulature Gate-3 continuum fracture rhytidome (`bark_gate3`, 2048^2)
-  - Surfaces (decomposed granite earth, mineral gravel, weathered bridge timber):
-    synthesized natively on GPU via `simulature.matter.architectural` into a local cache!
+  - Bark: Native 2048^2 Simulature v0.3.0 continuum fracture rhytidome per Sierra species
+    (`ponderosa_pine`, `incense_cedar`, `black_oak`, `white_alder`) with per-species normals,
+    metallic-roughness, crevice AO, and 16-bit macro silhouette displacement.
+  - Surfaces (decomposed granite earth, alpine granite, deadwood nurse logs, bridge timber):
+    synthesized natively on GPU via `simulature.matter` and coupled with `simulature.climate`
+    GPU Sierra moisture/moss/UV weathering.
 """
 from __future__ import annotations
 
@@ -13,12 +16,21 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from simulature.climate import ClimateConfig, apply_climate_weathering, solve_climate_fields
 from simulature.matter import (
     gen_coastal_sand,
     gen_roof_gravel,
     gen_wood_fence_and_shakes,
+    generate_bark_suite,
 )
 from mesh_builder import png_bytes_from_img
+
+SIERRA_BARK_SPECIES: tuple[str, ...] = (
+    "ponderosa_pine",
+    "incense_cedar",
+    "black_oak",
+    "white_alder",
+)
 
 
 def ensure_simulature_surfaces(surface_cache: Path, simulature_out: Path) -> Path:
@@ -33,68 +45,144 @@ def ensure_simulature_surfaces(surface_cache: Path, simulature_out: Path) -> Pat
     return surface_cache
 
 
-def make_bark_textures(bark_dir: Path) -> tuple[bytes, bytes, bytes, bytes, bytes, bytes, bytes, np.ndarray]:
-    """Build 2048^2 pure-physics Simulature Gate-3 bark PBR textures across Pine, Incense Cedar & Black Oak."""
-    N = 2048
-    alb_srgb = np.asarray(Image.open(bark_dir / "bark_albedo.png").convert("RGB").resize((N, N), Image.Resampling.LANCZOS), dtype=np.float32) / 255.0
-    ao_np = np.asarray(Image.open(bark_dir / "bark_ao.png").convert("L").resize((N, N), Image.Resampling.LANCZOS), dtype=np.float32) / 255.0
-    rgh_np = np.asarray(Image.open(bark_dir / "bark_rough.png").convert("L").resize((N, N), Image.Resampling.LANCZOS), dtype=np.float32) / 255.0
-    bark_disp = np.asarray(Image.open(bark_dir / "bark_macro_disp16.png").resize((N, N), Image.Resampling.LANCZOS), dtype=np.float32) / 65535.0
-    n_base = np.asarray(Image.open(bark_dir / "bark_normal.png").convert("RGB").resize((N, N), Image.Resampling.LANCZOS), dtype=np.float32) / 255.0 * 2.0 - 1.0
-    n_base[..., 1] = -n_base[..., 1]
-    n_base /= np.maximum(np.linalg.norm(n_base, axis=-1, keepdims=True), 1e-6)
+def ensure_simulature_bark_suite(bark_suite_dir: Path, res: int = 2048) -> Path:
+    """Ensure all 4 native Sierra bark packs exist (synthesizing missing species on GPU via simulature v0.3.0)."""
+    bark_suite_dir.mkdir(parents=True, exist_ok=True)
+    missing = tuple(
+        sp
+        for sp in SIERRA_BARK_SPECIES
+        if not (
+            (bark_suite_dir / sp / "basecolor.png").is_file()
+            and (bark_suite_dir / sp / "normalGL.png").is_file()
+            and (bark_suite_dir / sp / "roughness.png").is_file()
+            and (bark_suite_dir / sp / "ao.png").is_file()
+            and (bark_suite_dir / sp / "macro_disp16.png").is_file()
+        )
+    )
+    if missing:
+        print(f"[Yosemite Forest Textures] Synthesizing native {res}^2 Simulature v0.3.0 barks: {missing}")
+        generate_bark_suite(
+            bark_suite_dir,
+            species=missing,
+            res=res,
+            seed=404,
+            export_macro_disp=True,
+            export_mechanics=True,
+        )
+    return bark_suite_dir
 
-    # 1) Ponderosa Pine: toasted chestnut-cinnamon & silver-ash jigsaw plates
+
+def build_sierra_climate_fields(size: int = 256, seed: int = 7404) -> dict[str, np.ndarray]:
+    """Solve periodic GPU Sierra Nevada moisture/moss/solar weathering fields for natural surface variation."""
+    rng = np.random.default_rng(seed)
+    fy = np.fft.fftfreq(size)[:, None]
+    fx = np.fft.rfftfreq(size)[None, :]
+    f2 = fx * fx + fy * fy
+    raw = rng.normal(0.0, 1.0, (size, size)).astype(np.float32)
+    g_mac = np.exp(-2.0 * (math.pi ** 2) * (14.0 ** 2) * f2).astype(np.float32)
+    g_med = np.exp(-2.0 * (math.pi ** 2) * (4.5 ** 2) * f2).astype(np.float32)
+    h = (
+        np.fft.irfft2(np.fft.rfft2(raw) * g_mac, s=(size, size)) * 1.4
+        + np.fft.irfft2(np.fft.rfft2(rng.normal(0.0, 1.0, (size, size)).astype(np.float32)) * g_med, s=(size, size)) * 0.45
+    ).astype(np.float32)
+    h = (h - h.mean()) / max(float(h.std()), 1e-5) * 0.42
+    canopy = np.clip(0.55 + 0.30 * np.sin(np.linspace(0.0, 2.0 * math.pi, size))[:, None], 0.15, 0.90).astype(np.float32)
+    cfg = ClimateConfig(
+        wind_dir_deg=245.0,
+        wind_speed_ms=5.8,
+        annual_precip_mm=980.0,
+        coastal_salinity=0.0,
+        mean_temp_c=9.5,
+        years=45.0,
+        cell_size_m=0.35,
+    )
+    fields = solve_climate_fields(h, cfg=cfg, canopy_cover=canopy, runoff_steps=40)
+    return {k: v.detach().cpu().numpy().astype(np.float32) for k, v in fields.items()}
+
+
+def _load_native_bark_pack(
+    sp_dir: Path,
+    *,
+    N: int,
+    gain: tuple[float, float, float],
+    ao_floor: float,
+    rgh_range: tuple[float, float],
+) -> tuple[bytes, bytes, bytes, np.ndarray]:
+    """Load one native Simulature v0.3.0 bark species pack (OpenGL normalGL.png -> glTF without Y-flip!)."""
+    alb_srgb = np.asarray(Image.open(sp_dir / "basecolor.png").convert("RGB").resize((N, N), Image.Resampling.LANCZOS), dtype=np.float32) / 255.0
+    ao_np = np.asarray(Image.open(sp_dir / "ao.png").convert("L").resize((N, N), Image.Resampling.LANCZOS), dtype=np.float32) / 255.0
+    rgh_np = np.asarray(Image.open(sp_dir / "roughness.png").convert("L").resize((N, N), Image.Resampling.LANCZOS), dtype=np.float32) / 255.0
+    disp_np = np.asarray(Image.open(sp_dir / "macro_disp16.png").resize((N, N), Image.Resampling.LANCZOS), dtype=np.float32) / 65535.0
+    n_gl = np.asarray(Image.open(sp_dir / "normalGL.png").convert("RGB").resize((N, N), Image.Resampling.LANCZOS), dtype=np.float32) / 255.0 * 2.0 - 1.0
+    n_gl /= np.maximum(np.linalg.norm(n_gl, axis=-1, keepdims=True), 1e-6)
+
     a_lin = np.power(np.clip(alb_srgb, 0.0, 1.0), 2.2)
-    ao_boost = 0.58 + 0.42 * ao_np[..., None]
-    a_lin_cal = np.clip(a_lin * 0.64 * ao_boost * np.array([1.06, 0.94, 0.84], dtype=np.float32), 0.004, 0.82)
-    alb_b = png_bytes_from_img(Image.fromarray((np.power(a_lin_cal, 1.0 / 2.2) * 255.0).round().astype(np.uint8), mode="RGB"))
-    nrm_b = png_bytes_from_img(Image.fromarray((np.clip(n_base * 0.5 + 0.5, 0.0, 1.0) * 255.0).round().astype(np.uint8), mode="RGB"))
+    ao_boost = ao_floor + (1.0 - ao_floor) * ao_np[..., None]
+    gain_arr = np.array(gain, dtype=np.float32)
+    a_cal = np.clip(a_lin * ao_boost * gain_arr, 0.004, 0.85)
+    alb_b = png_bytes_from_img(Image.fromarray((np.power(a_cal, 1.0 / 2.2) * 255.0).round().astype(np.uint8), mode="RGB"))
+    nrm_b = png_bytes_from_img(Image.fromarray((np.clip(n_gl * 0.5 + 0.5, 0.0, 1.0) * 255.0).round().astype(np.uint8), mode="RGB"))
 
     mr = np.zeros((N, N, 3), dtype=np.uint8)
-    mr[..., 1] = (np.clip(rgh_np, 0.85, 0.99) * 255.0).round().astype(np.uint8)
+    mr[..., 1] = (np.clip(rgh_np, rgh_range[0], rgh_range[1]) * 255.0).round().astype(np.uint8)
     mr_b = png_bytes_from_img(Image.fromarray(mr, mode="RGB"))
-
-    # 2) Incense Cedar (2048^2): crisp longitudinal fibrous cinnamon bark
-    ced_alb_src = np.concatenate([a_lin_cal[:, ::2, :], a_lin_cal[:, ::2, :]], axis=1)
-    ced_ao_src = np.concatenate([ao_np[:, ::2], ao_np[:, ::2]], axis=1)
-    ced_nrm_src = np.concatenate([n_base[:, ::2, :], n_base[:, ::2, :]], axis=1).copy()
-    ced_luma = 0.299 * ced_alb_src[..., 0] + 0.587 * ced_alb_src[..., 1] + 0.114 * ced_alb_src[..., 2]
-    ced_lin = np.stack([
-        np.clip((ced_alb_src[..., 0] * 0.62 + ced_luma * 0.38) * 1.18 * (0.52 + 0.48 * ced_ao_src), 0.003, 0.72),
-        np.clip((ced_alb_src[..., 1] * 0.58 + ced_luma * 0.42) * 0.78 * (0.50 + 0.50 * ced_ao_src), 0.002, 0.48),
-        np.clip((ced_alb_src[..., 2] * 0.55 + ced_luma * 0.45) * 0.56 * (0.48 + 0.52 * ced_ao_src), 0.001, 0.32),
-    ], axis=-1).astype(np.float32)
-    ced_b = png_bytes_from_img(Image.fromarray((np.power(ced_lin, 1.0 / 2.2) * 255.0).round().astype(np.uint8), mode="RGB"))
-    ced_nrm_src[..., 0] *= 1.35
-    ced_nrm_src[..., 1] *= 0.65
-    ced_nrm_src /= np.maximum(np.linalg.norm(ced_nrm_src, axis=-1, keepdims=True), 1e-6)
-    ced_nrm_b = png_bytes_from_img(Image.fromarray((np.clip(ced_nrm_src * 0.5 + 0.5, 0.0, 1.0) * 255.0).round().astype(np.uint8), mode="RGB"))
-
-    # 3) California Black Oak & Riparian Alder (2048^2): weathered charcoal-taupe fissured hardwood bark
-    oak_luma = 0.299 * a_lin[..., 0] + 0.587 * a_lin[..., 1] + 0.114 * a_lin[..., 2]
-    oak_ao = 0.46 + 0.54 * ao_np
-    oak_lin = np.stack([
-        np.clip((oak_luma * 0.82 + a_lin[..., 0] * 0.18) * 0.34 * oak_ao, 0.003, 0.50),
-        np.clip((oak_luma * 0.84 + a_lin[..., 1] * 0.16) * 0.32 * oak_ao, 0.003, 0.48),
-        np.clip((oak_luma * 0.86 + a_lin[..., 2] * 0.14) * 0.29 * oak_ao, 0.003, 0.44),
-    ], axis=-1).astype(np.float32)
-    oak_b = png_bytes_from_img(Image.fromarray((np.power(oak_lin, 1.0 / 2.2) * 255.0).round().astype(np.uint8), mode="RGB"))
-    oak_nrm = n_base.copy()
-    oak_nrm[..., 0] *= 1.15
-    oak_nrm[..., 1] *= 1.25
-    oak_nrm /= np.maximum(np.linalg.norm(oak_nrm, axis=-1, keepdims=True), 1e-6)
-    oak_nrm_b = png_bytes_from_img(Image.fromarray((np.clip(oak_nrm * 0.5 + 0.5, 0.0, 1.0) * 255.0).round().astype(np.uint8), mode="RGB"))
-
-    return alb_b, nrm_b, mr_b, ced_b, ced_nrm_b, oak_b, oak_nrm_b, bark_disp
+    return alb_b, nrm_b, mr_b, disp_np
 
 
-def make_deadwood_texture(bark_dir: Path) -> bytes:
-    alb = np.asarray(Image.open(bark_dir / "bark_albedo.png").convert("RGB").resize((1024, 1024), Image.Resampling.LANCZOS), dtype=np.float32) / 255.0
+def make_bark_textures(bark_suite_dir: Path) -> dict[str, object]:
+    """Build native 2048^2 Simulature v0.3.0 bark PBR textures across Ponderosa, Incense Cedar, Black Oak & White Alder."""
+    N = 2048
+    pine_alb, pine_nrm, pine_mr, pine_disp = _load_native_bark_pack(
+        bark_suite_dir / "ponderosa_pine",
+        N=N,
+        gain=(0.82, 0.74, 0.66),
+        ao_floor=0.58,
+        rgh_range=(0.82, 0.98),
+    )
+    cedar_alb, cedar_nrm, cedar_mr, _ = _load_native_bark_pack(
+        bark_suite_dir / "incense_cedar",
+        N=N,
+        gain=(0.94, 0.76, 0.62),
+        ao_floor=0.52,
+        rgh_range=(0.84, 0.99),
+    )
+    oak_alb, oak_nrm, oak_mr, _ = _load_native_bark_pack(
+        bark_suite_dir / "black_oak",
+        N=N,
+        gain=(0.82, 0.80, 0.78),
+        ao_floor=0.48,
+        rgh_range=(0.84, 0.99),
+    )
+    alder_alb, alder_nrm, alder_mr, _ = _load_native_bark_pack(
+        bark_suite_dir / "white_alder",
+        N=N,
+        gain=(0.88, 0.87, 0.84),
+        ao_floor=0.62,
+        rgh_range=(0.76, 0.95),
+    )
+    return {
+        "ponderosa": (pine_alb, pine_nrm, pine_mr),
+        "cedar": (cedar_alb, cedar_nrm, cedar_mr),
+        "oak": (oak_alb, oak_nrm, oak_mr),
+        "alder": (alder_alb, alder_nrm, alder_mr),
+        "ponderosa_disp": pine_disp,
+    }
+
+
+def make_deadwood_texture(bark_suite_dir: Path, climate_fields: dict[str, np.ndarray] | None = None) -> bytes:
+    """Weathered silver-grey Sierra deadwood & fallen nurse logs with GPU climate moss/bleaching."""
+    src_p = bark_suite_dir / "ponderosa_pine" / "basecolor.png"
+    alb = np.asarray(Image.open(src_p).convert("RGB").resize((1024, 1024), Image.Resampling.LANCZOS), dtype=np.float32) / 255.0
     luma = 0.299 * alb[..., 0] + 0.587 * alb[..., 1] + 0.114 * alb[..., 2]
     desat = luma[..., None] * np.array([0.82, 0.78, 0.72], dtype=np.float32) + alb * 0.18
-    out = np.clip((desat ** 1.25) * 0.56, 0.02, 0.78)
-    return png_bytes_from_img(Image.fromarray((out * 255.0).round().astype(np.uint8), mode="RGB"))
+    out_lin = np.power(np.clip((desat ** 1.25) * 0.58, 0.015, 0.78), 2.2)
+    if climate_fields is not None:
+        rgh = np.full((1024, 1024), 0.90, dtype=np.float32)
+        ao = np.clip(0.45 + 0.55 * luma, 0.20, 1.0).astype(np.float32)
+        w = apply_climate_weathering(out_lin, rgh, ao, climate_fields, strength=0.42, porosity=0.72)
+        out_lin = w["albedo_lin"].detach().cpu().numpy()
+    out_srgb = np.power(np.clip(out_lin, 0.004, 0.85), 1.0 / 2.2)
+    return png_bytes_from_img(Image.fromarray((out_srgb * 255.0).round().astype(np.uint8), mode="RGB"))
 
 
 def make_timber_textures(surface_cache: Path, bark_dir: Path) -> tuple[bytes, bytes, bytes]:
@@ -123,8 +211,11 @@ def make_timber_textures(surface_cache: Path, bark_dir: Path) -> tuple[bytes, by
     )
 
 
-def make_forest_floor_textures(surface_cache: Path) -> tuple[bytes, bytes]:
-    """2048^2 Sierra decomposed-granite dirt, fine mineral gravel & 48k crisp fallen pine needles."""
+def make_forest_floor_textures(
+    surface_cache: Path,
+    climate_fields: dict[str, np.ndarray] | None = None,
+) -> tuple[bytes, bytes]:
+    """2048^2 Sierra decomposed-granite dirt, fine mineral gravel, 48k pine needles & GPU climate moisture."""
     N = 2048
     rng = np.random.default_rng(7031)
     sand_alb_p = surface_cache / "coastal_sand_2k_albedo.png"
@@ -168,6 +259,12 @@ def make_forest_floor_textures(surface_cache: Path) -> tuple[bytes, bytes]:
     nrm[..., 0] -= gx_n
     nrm[..., 1] += gy_n
     nrm /= np.maximum(np.linalg.norm(nrm, axis=-1, keepdims=True), 1e-6)
+    if climate_fields is not None:
+        alb_lin = np.power(np.clip(alb, 0.0, 1.0), 2.2)
+        ao_f = np.clip(0.55 + 0.45 * (1.0 - needles * 0.65), 0.25, 1.0).astype(np.float32)
+        rgh_f = np.full((N, N), 0.94, dtype=np.float32)
+        w = apply_climate_weathering(alb_lin, rgh_f, ao_f, climate_fields, strength=0.34, porosity=0.68)
+        alb = np.power(np.clip(w["albedo_lin"].detach().cpu().numpy(), 0.004, 0.98), 1.0 / 2.2)
     n_u8 = (np.clip(nrm * 0.5 + 0.5, 0.0, 1.0) * 255.0).round().astype(np.uint8)
     return (
         png_bytes_from_img(Image.fromarray((alb * 255.0).round().astype(np.uint8), mode="RGB")),
@@ -175,8 +272,11 @@ def make_forest_floor_textures(surface_cache: Path) -> tuple[bytes, bytes]:
     )
 
 
-def make_granite_textures(surface_cache: Path) -> tuple[bytes, bytes]:
-    """1024^2 salt-and-pepper Yosemite granodiorite with fractured crevices & fine mineral detail."""
+def make_granite_textures(
+    surface_cache: Path,
+    climate_fields: dict[str, np.ndarray] | None = None,
+) -> tuple[bytes, bytes]:
+    """1024^2 salt-and-pepper Yosemite granodiorite with fractured crevices & GPU climate crevice moss."""
     N = 1024
     rng = np.random.default_rng(8821)
     grav_alb_p = surface_cache / "roof_gravel_2k_albedo.png"
@@ -211,6 +311,12 @@ def make_granite_textures(surface_cache: Path) -> tuple[bytes, bytes]:
         rgb = np.clip(rgb * (0.72 + 0.56 * g_l[..., None]), 0.05, 0.88)
         nrm = nrm * 0.65 + g_n * 0.55
     nrm /= np.maximum(np.linalg.norm(nrm, axis=-1, keepdims=True), 1e-6)
+    if climate_fields is not None:
+        rgb_lin = np.power(np.clip(rgb, 0.0, 1.0), 2.2)
+        ao_g = np.clip(1.0 - 0.65 * cracks, 0.20, 1.0).astype(np.float32)
+        rgh_g = np.full((N, N), 0.88, dtype=np.float32)
+        w = apply_climate_weathering(rgb_lin, rgh_g, ao_g, climate_fields, strength=0.30, porosity=0.45)
+        rgb = np.power(np.clip(w["albedo_lin"].detach().cpu().numpy(), 0.004, 0.90), 1.0 / 2.2)
     n_u8 = (np.clip(nrm * 0.5 + 0.5, 0.0, 1.0) * 255.0).round().astype(np.uint8)
     return (
         png_bytes_from_img(Image.fromarray((np.clip(rgb, 0, 1) * 255.0).round().astype(np.uint8), mode="RGB")),
