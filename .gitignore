@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+build/
+build-*/
+out/
+assets/
+*.aether
+*.aether*
+*.log
+.vscode/

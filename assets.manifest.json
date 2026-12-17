@@ -1,0 +1,43 @@
+{
+  "world_id": "yosemite-forest",
+  "default_assets_root": "D:/cybr-assets",
+  "env_var": "CYBR_ASSETS_DIR",
+  "packs": [
+    {
+      "name": "yosemite_world",
+      "source": "worlds/yosemite-forest",
+      "target": "assets/simulature_forest",
+      "required_files": [
+        "yosemite_forest.glb",
+        "terrain_height.bin",
+        "forest_metadata.bin",
+        "mycelium_highways.bin",
+        "scene.json"
+      ]
+    },
+    {
+      "name": "shared_characters",
+      "source": "shared/characters",
+      "target": "assets/characters",
+      "required_files": [
+        "vitruvian_complete_pbr.gltf"
+      ]
+    },
+    {
+      "name": "shared_vehicles",
+      "source": "shared/vehicles",
+      "target": "assets/vehicles",
+      "required_files": [
+        "willys_mb_rt.glb",
+        "supra27_rt.glb",
+        "rav4_47_rt.glb"
+      ]
+    },
+    {
+      "name": "shared_firearms",
+      "source": "shared/firearms",
+      "target": "assets/firearms",
+      "required_files": []
+    }
+  ]
+}
