@@ -3,6 +3,7 @@ __pycache__/
 build/
 build-*/
 out/
+examples/out/
 assets/
 *.aether
 *.aether*
