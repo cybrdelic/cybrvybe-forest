@@ -1,16 +1,14 @@
 """Example 01 — 4-Species Sierra Micro-Grove GLB Assembler + Live/Headless RT Render.
 
-Builds a lightweight standalone 4-species micro-grove glTF 2.0 (.glb) using
-cybrvybe-forest's own `builder/glb_writer.py` and native 2K `simulature` barks
-(`ponderosa_pine`, `incense_cedar`, `black_oak`, `white_alder`), then renders it
-with `cybrvybe_forest.exe --gltf` (headless PNG by default, or live RT window with
-`--interactive`).
+Uses the reusable `simulature.flora.build_species_tree()` biomechanical tree generator,
+`build_botanical_bough_prototypes()`, `make_botanical_foliage_atlases()`, and native 2K
+`simulature` barks (`ponderosa_pine`, `incense_cedar`, `black_oak`, `white_alder`) to
+assemble a hardware-instanced glTF 2.0 micro-grove with real branching & alpha-tested
+botanical foliage, then renders it with `cybrvybe_forest.exe --gltf`.
 """
 from __future__ import annotations
 
 import argparse
-import io
-import math
 import os
 import subprocess
 import sys
@@ -27,14 +25,19 @@ OUT_DIR = Path(__file__).resolve().parent / "out"
 sys.path.insert(0, str(BUILDER_DIR))
 
 from glb_writer import write_glb  # noqa: E402
-from mesh_builder import MeshBuilder, compute_smooth_normals, png_bytes_from_img  # noqa: E402
+from mesh_builder import MeshBuilder, compute_smooth_normals, png_bytes_from_img, sim_to_yup  # noqa: E402
+from simulature.flora import (  # noqa: E402
+    build_botanical_bough_prototypes,
+    build_species_tree,
+    make_botanical_foliage_atlases,
+)
 
 SPECIES_SPECS = [
-    # (slug, x_pos, radius_base, height_m, crown_rgb)
-    ("ponderosa_pine", -3.3, 0.38, 6.2, (0.14, 0.28, 0.11)),
-    ("incense_cedar",  -1.1, 0.34, 5.8, (0.11, 0.25, 0.09)),
-    ("black_oak",       1.1, 0.32, 4.9, (0.19, 0.32, 0.10)),
-    ("white_alder",     3.3, 0.24, 5.2, (0.24, 0.38, 0.14)),
+    # (species, atlas_key, x_pos, height_m, dbh_m, seed)
+    ("ponderosa_pine", "pine",  -5.4, 9.2, 0.54, 101),
+    ("incense_cedar",  "cedar", -1.8, 8.6, 0.50, 202),
+    ("black_oak",      "oak",    1.9, 7.6, 0.46, 303),
+    ("white_alder",    "alder",  5.3, 8.0, 0.34, 404),
 ]
 
 
@@ -69,80 +72,15 @@ def _load_or_synth_bark_pngs(species: str) -> tuple[bytes, bytes, bytes]:
     return png_bytes_from_img(alb), png_bytes_from_img(nrm), png_bytes_from_img(mr)
 
 
-def _add_tapered_trunk(mb: MeshBuilder, cx: float, cz: float, r_base: float, height: float, seed: int) -> None:
-    rng = np.random.default_rng(seed)
-    n_seg, n_rings = 24, 16
-    verts, uvs, tris = [], [], []
-    for ri in range(n_rings + 1):
-        v = ri / float(n_rings)
-        y = v * height
-        flare = 1.0 + 0.38 * math.exp(-v * 9.0)
-        r = r_base * flare * (1.0 - 0.58 * v)
-        lean_x = 0.08 * math.sin(v * 2.6 + seed)
-        for si in range(n_seg + 1):
-            u = si / float(n_seg)
-            ang = u * 2.0 * math.pi
-            flute = 1.0 + 0.07 * math.cos(5.0 * ang + seed) * math.exp(-v * 5.0)
-            rr = r * flute * (1.0 + float(rng.uniform(-0.015, 0.015)))
-            verts.append([cx + lean_x + rr * math.cos(ang), y, cz + rr * math.sin(ang)])
-            uvs.append([u * 2.0, v * 3.5])
-    stride = n_seg + 1
-    for ri in range(n_rings):
-        for si in range(n_seg):
-            a = ri * stride + si
-            b = a + 1
-            c = a + stride
-            d = c + 1
-            tris.extend([a, c, b, b, c, d])
-    P = np.asarray(verts, dtype=np.float32)
-    U = np.asarray(uvs, dtype=np.float32)
-    I = np.asarray(tris, dtype=np.uint32)
-    N = compute_smooth_normals(P, I)
-    mb.add_chunk(P, N, U, I)
-
-
-def _add_crown_cluster(mb: MeshBuilder, cx: float, base_y: float, cz: float, rad: float, height: float) -> None:
-    # Layered organic crown lobes (UV spheres) for clean silhouette
-    lobes = [
-        (0.0, 0.0, 0.0, rad, height * 0.52),
-        (rad * 0.45, height * 0.20, rad * 0.25, rad * 0.72, height * 0.40),
-        (-rad * 0.42, height * 0.28, -rad * 0.20, rad * 0.68, height * 0.38),
-        (0.0, height * 0.52, 0.0, rad * 0.55, height * 0.36),
-    ]
-    nu, nv = 16, 10
-    for ox, oy, oz, rx, ry in lobes:
-        verts, uvs, tris = [], [], []
-        for iv in range(nv + 1):
-            phi = math.pi * (iv / float(nv) - 0.5)
-            cp, sp = math.cos(phi), math.sin(phi)
-            for iu in range(nu + 1):
-                th = 2.0 * math.pi * (iu / float(nu))
-                verts.append([cx + ox + rx * cp * math.cos(th), base_y + oy + ry * sp, cz + oz + rx * cp * math.sin(th)])
-                uvs.append([iu / float(nu), iv / float(nv)])
-        st = nu + 1
-        for iv in range(nv):
-            for iu in range(nu):
-                a = iv * st + iu
-                b = a + 1
-                c = a + st
-                d = c + 1
-                tris.extend([a, b, c, b, d, c])
-        P = np.asarray(verts, dtype=np.float32)
-        U = np.asarray(uvs, dtype=np.float32)
-        I = np.asarray(tris, dtype=np.uint32)
-        N = compute_smooth_normals(P, I)
-        mb.add_chunk(P, N, U, I)
-
-
-def _add_ground_disc(mb: MeshBuilder, radius: float = 9.0) -> None:
-    n = 48
+def _add_ground_disc(mb: MeshBuilder, radius: float = 13.5) -> None:
+    n = 64
     verts = [[0.0, 0.0, 0.0]]
     uvs = [[0.5, 0.5]]
     tris = []
     for i in range(n + 1):
-        a = 2.0 * math.pi * (i / float(n))
-        verts.append([radius * math.cos(a), 0.0, radius * math.sin(a)])
-        uvs.append([0.5 + 0.5 * math.cos(a), 0.5 + 0.5 * math.sin(a)])
+        a = 2.0 * np.pi * (i / float(n))
+        verts.append([radius * np.cos(a), 0.0, radius * np.sin(a)])
+        uvs.append([0.5 + 0.5 * np.cos(a), 0.5 + 0.5 * np.sin(a)])
     for i in range(1, n + 1):
         tris.extend([0, i + 1, i])
     P = np.asarray(verts, dtype=np.float32)
@@ -152,21 +90,71 @@ def _add_ground_disc(mb: MeshBuilder, radius: float = 9.0) -> None:
     mb.add_chunk(P, N, U, I)
 
 
-def build_micro_grove_glb(glb_path: Path) -> None:
+def build_micro_grove_glb(glb_path: Path, cache_dir: Path) -> tuple[int, int]:
     images_png: list[bytes] = []
     materials: list[dict] = []
     builders: list[MeshBuilder] = []
 
-    # Material 0: Forest needle-duff floor
+    # Material 0: Sierra forest floor needle duff
     materials.append({
         "name": "ForestFloorDuff",
-        "pbrMetallicRoughness": {"baseColorFactor": [0.22, 0.17, 0.12, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.90},
+        "pbrMetallicRoughness": {"baseColorFactor": [0.18, 0.14, 0.095, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.92},
     })
     mb_floor = MeshBuilder("MicroGrove_Floor", mat_idx=0)
-    _add_ground_disc(mb_floor, radius=9.5)
+    _add_ground_disc(mb_floor, radius=13.5)
     builders.append(mb_floor)
 
-    for idx, (sp, x_pos, r_base, height, crown_rgb) in enumerate(SPECIES_SPECS):
+    # Generate or load cached botanical RGBA+Normal atlases (cedar, oak, alder)
+    atlases = make_botanical_foliage_atlases(cache_dir=cache_dir)
+
+    # Materials 1..4: real botanical foliage materials (3D Ponderosa needles + alpha-tested Cedar/Oak/Alder)
+    mat_pine_fol = len(materials)
+    materials.append({
+        "name": "PonderosaNeedles",
+        "pbrMetallicRoughness": {"baseColorFactor": [1.0, 1.0, 1.0, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.52},
+        "doubleSided": True,
+    })
+
+    fol_mat_map: dict[str, int] = {"ponderosa_pine": mat_pine_fol}
+    for sp, key, cutoff in (
+        ("incense_cedar", "cedar", 0.36),
+        ("black_oak", "oak", 0.42),
+        ("white_alder", "alder", 0.42),
+    ):
+        alb_b, nrm_b = atlases[key]
+        i_alb = len(images_png); images_png.append(alb_b)
+        i_nrm = len(images_png); images_png.append(nrm_b)
+        fol_mat_map[sp] = len(materials)
+        materials.append({
+            "name": f"Foliage_{sp}",
+            "pbrMetallicRoughness": {
+                "baseColorTexture": {"index": i_alb},
+                "baseColorFactor": [1.0, 1.0, 1.0, 1.0],
+                "metallicFactor": 0.0,
+                "roughnessFactor": 0.52,
+            },
+            "normalTexture": {"index": i_nrm, "scale": 1.10},
+            "alphaMode": "MASK",
+            "alphaCutoff": cutoff,
+            "doubleSided": True,
+        })
+
+    # Build reusable hardware-instanced botanical bough prototypes via simulature.flora
+    proto_pine  = [MeshBuilder(f"Proto_Pine_{k}",  mat_pine_fol) for k in range(6)]
+    proto_cedar = [MeshBuilder(f"Proto_Cedar_{k}", fol_mat_map["incense_cedar"]) for k in range(3)]
+    proto_oak   = [MeshBuilder(f"Proto_Oak_{k}",   fol_mat_map["black_oak"]) for k in range(3)]
+    proto_alder = [MeshBuilder(f"Proto_Alder_{k}", fol_mat_map["white_alder"]) for k in range(3)]
+    build_botanical_bough_prototypes(
+        proto_pine, proto_cedar, proto_oak, proto_alder,
+        sim_to_yup, compute_smooth_normals, crown_density=1.25,
+    )
+    proto_builders = proto_pine + proto_cedar + proto_oak + proto_alder
+    proto_offsets = {"ponderosa_pine": 0, "incense_cedar": 6, "black_oak": 9, "white_alder": 12}
+
+    instanced_nodes: list[tuple[int, list[float], list[float], float]] = []
+    total_wood_tris = 0
+
+    for sp, _, x_pos, height_m, dbh_m, seed in SPECIES_SPECS:
         alb_b, nrm_b, mr_b = _load_or_synth_bark_pngs(sp)
         t_alb = len(images_png); images_png.append(alb_b)
         t_nrm = len(images_png); images_png.append(nrm_b)
@@ -181,31 +169,29 @@ def build_micro_grove_glb(glb_path: Path) -> None:
                 "metallicFactor": 0.0,
                 "roughnessFactor": 1.0,
             },
-            "normalTexture": {"index": t_nrm, "scale": 1.25},
+            "normalTexture": {"index": t_nrm, "scale": 1.30},
             "occlusionTexture": {"index": t_mr, "strength": 0.85},
         })
-        mb_trunk = MeshBuilder(f"Trunk_{sp}", mat_idx=bark_mat_idx)
-        _add_tapered_trunk(mb_trunk, x_pos, 0.0, r_base, height * 0.62, seed=100 + idx)
-        builders.append(mb_trunk)
 
-        crown_mat_idx = len(materials)
-        materials.append({
-            "name": f"Crown_{sp}",
-            "pbrMetallicRoughness": {
-                "baseColorFactor": [crown_rgb[0], crown_rgb[1], crown_rgb[2], 1.0],
-                "metallicFactor": 0.0,
-                "roughnessFactor": 0.78,
-            },
-        })
-        mb_crown = MeshBuilder(f"Crown_{sp}", mat_idx=crown_mat_idx)
-        _add_crown_cluster(mb_crown, x_pos, height * 0.56, 0.0, r_base * 3.1, height * 0.50)
-        builders.append(mb_crown)
+        tree = build_species_tree(
+            sp, height_m=height_m, dbh_m=dbh_m, seed=seed,
+            crown_density=1.25, origin_yup=(x_pos, 0.0, 0.0),
+        )
+        mb_wood = MeshBuilder(f"TreeWood_{sp}", mat_idx=bark_mat_idx)
+        mb_wood.add_chunk(tree.wood_pos, tree.wood_nrm, tree.wood_uv, tree.wood_idx, tree.wood_col)
+        builders.append(mb_wood)
+        total_wood_tris += len(tree.wood_idx) // 3
 
-    write_glb(builders, [], [], materials, images_png, glb_path)
+        p_off = proto_offsets[sp]
+        for local_pi, trans, quat, scl in tree.boughs:
+            instanced_nodes.append((p_off + local_pi, trans, quat, scl))
+
+    write_glb(builders, proto_builders, instanced_nodes, materials, images_png, glb_path)
+    return total_wood_tris, len(instanced_nodes)
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="CYBRVYBE Forest Example 01: 4-Species Micro-Grove GLB + RT")
+    ap = argparse.ArgumentParser(description="CYBRVYBE Forest Example 01: 4-Species Botanical Micro-Grove GLB + RT")
     ap.add_argument("--out-dir", type=Path, default=OUT_DIR)
     ap.add_argument("--interactive", action="store_true", help="Open live interactive Vulkan 1.3 RT window")
     ap.add_argument("--show", action="store_true", help="Open rendered PNG after headless render")
@@ -214,14 +200,18 @@ def main() -> int:
     t0 = time.perf_counter()
     args.out_dir.mkdir(parents=True, exist_ok=True)
     glb_path = args.out_dir / "micro_grove_4species.glb"
-    build_micro_grove_glb(glb_path)
-    assert glb_path.is_file() and glb_path.stat().st_size > 65536
+    # Remove any stale cooked .aether pack so cybrvybe_forest always reflects fresh GLB geometry
+    for stale in args.out_dir.glob("micro_grove_4species.glb*.aether*"):
+        stale.unlink()
+
+    wood_tris, n_boughs = build_micro_grove_glb(glb_path, args.out_dir / "_flora_cache")
+    assert glb_path.is_file() and glb_path.stat().st_size > 65536 and n_boughs > 150
 
     exe = _find_forest_exe()
     if args.interactive:
         cmd = [
             str(exe), "--gltf", str(glb_path),
-            "--cam-pos", "0,2.4,9.2", "--cam-target", "0,2.5,0",
+            "--cam-pos", "0,3.8,14.8", "--cam-target", "0,4.2,0",
         ]
         print(f"[LAUNCH] Interactive Micro-Grove RT: {' '.join(cmd)}")
         return subprocess.call(cmd, cwd=str(exe.parent))
@@ -229,13 +219,16 @@ def main() -> int:
     out_png = args.out_dir / "01_micro_grove_4species.png"
     cmd = [
         str(exe), "--headless", "--gltf", str(glb_path),
-        "--cam-pos", "0,2.4,9.2", "--cam-target", "0,2.5,0",
+        "--cam-pos", "0,3.8,14.8", "--cam-target", "0,4.2,0",
         "--width", "960", "--height", "540", "--samples", "16",
         "--render-frame", str(out_png),
     ]
     proc = subprocess.run(cmd, cwd=str(exe.parent))
     assert proc.returncode == 0 and out_png.is_file() and out_png.stat().st_size > 8192
-    print(f"[PASS] 01_micro_grove_4species ({time.perf_counter()-t0:.2f}s) -> {out_png}")
+    print(
+        f"[PASS] 01_micro_grove_4species | wood_tris={wood_tris:,} bough_instances={n_boughs} "
+        f"({time.perf_counter()-t0:.2f}s) -> {out_png}"
+    )
     if args.show and sys.platform == "win32":
         os.startfile(str(out_png))  # type: ignore[attr-defined]
     return 0
